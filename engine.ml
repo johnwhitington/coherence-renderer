@@ -37,9 +37,10 @@ let rec convolve_renderobject k (Obj (_, geom, t, c)) =
   | _ ->
       Obj (Id.new_ids (), Convolved (k, geom), t, c)
 
-(* Use [convolve_renderobject] to blur a given object [o].*)
+(* Use [convolve_renderobject] to blur a given object by radius [o], given in
+window units. *)
 let blur_renderobject o =
-  convolve_renderobject (Convolve.mkgaussian o)
+  convolve_renderobject (Convolve.mkgaussian (Wxgui.px o))
 
 (*i let convolved_group () =
   blur_renderobject 4 (curves ()) i*)
@@ -71,27 +72,30 @@ let trans_renderobject v (Obj (id, geom, t, op)) =
 
 (* Canvas background *)
 let background =
-  primobj Colour.lightgrey (Rectangle (0., 0., 1280., 1024.))
+  primobj Colour.lightgrey (Rectangle (0., 0., 5120., 4096.))
 
-(* A page. Primitives cannot currently be transformed. *)
+(* A page, given in window units. Primitives cannot currently be transformed,
+so we scale to device pixels here. *)
 let page x y w h =
+  let x = Wxgui.pxf x and y = Wxgui.pxf y and w = Wxgui.pxf w and h = Wxgui.pxf h
+  and one = Wxgui.pxf 1. and six = Wxgui.pxf 6. in
   let r = x +. w and b = y +. h in
     [primobj
        Colour.white
        (Rectangle (x, y, x +. w, y +. h));
      primobj
        (Colour.dissolve_between ~a:Colour.black Colour.white ~alpha:200)
-       (Rectangle (x -. 1., y -. 1., r +. 1., b +. 1.));
+       (Rectangle (x -. one, y -. one, r +. one, b +. one));
      blur_renderobject 4
        (Obj (Id.new_ids (),
             Basic (Fill.plain (Colour.dissolve_between ~a:Colour.black Colour.white ~alpha:120),
-                   rectangle (x +. 6.) (y +. 6.) w h), Pdftransform.i, Over))]
+                   rectangle (x +. six) (y +. six) w h), Pdftransform.i, Over))]
 
 let debug_background =
-  primobj Colour.white (Rectangle (0., 0., 2280., 2024.))
+  primobj Colour.white (Rectangle (0., 0., 5120., 4096.))
 
 let frag_debug_background =
-  primobj Colour.lightgrey (Rectangle (0., 0., 2280., 2024.))
+  primobj Colour.lightgrey (Rectangle (0., 0., 5120., 4096.))
 
 let getshape = shapeonly_of_basicshape
 
@@ -161,11 +165,15 @@ let icon_of_pdf file =
 let _ =
   clear Cache.usecache;
   try
+    (* Connect first, so we know the display scale before rendering icons. *)
+    Wxgui.connect ();
+    Wxgui.scale := Wxgui.get_scale_factor ();
+    Printf.printf "ML: Display scale factor %i\n%!" !Wxgui.scale;
     let select = icon_of_pdf (path ^ "/pointer.pdf")
     and zoom = icon_of_pdf (path ^ "/zoom.pdf")
     and totop = icon_of_pdf (path ^ "/up.pdf")
     and tobot = icon_of_pdf (path ^ "/down.pdf") in
-      Wxgui.startup
+      Wxgui.send_startup
         {Wxgui.select_icon = select;
          Wxgui.zoom_icon = zoom;
          Wxgui.totop_icon = totop;
@@ -208,8 +216,12 @@ let minimal_window_number = ref 0
 let render_rect win x y w h =
   (*Printf.printf "passive render: win %i, x %i, y %i, w %i, h %i, debug = %i\n" win x y w h !minimal_window_number;
   flprint "\n";*)
-  (* Intersect the box with 0..1279, 0..1023 *)
-  match box_overlap 0 0 1279 1023 x y (x + w - 1) (y + h - 1) with
+  (* Intersect the box with the canvas *)
+  match
+    box_overlap
+      0 0 (Wxgui.canvas_width () - 1) (Wxgui.canvas_height () - 1)
+      x y (x + w - 1) (y + h - 1)
+  with
   | None -> ()
   | Some (x0, y0, x1, y1) ->
     let x = x0 and y = y0 and w = x1 - x0 + 1 and h = y1 - y0 + 1 in
@@ -287,7 +299,7 @@ let update_blurslider_selection view =
   let level =
     let convolve_level = function
       | Obj (_, (Convolved (l, _) | Filter {geometry = Convolved (l, _)}), _, _) ->
-          Some (Convolve.radius_of_kernel l)
+          Some (Convolve.radius_of_kernel l / !Wxgui.scale)
       | _ -> None
     in
       let levels =
@@ -1188,7 +1200,7 @@ let changeblur view value =
   let f =
     if value = 0
       then unconvolve_renderobject
-      else convolve_renderobject (Convolve.mkgaussian value)
+      else blur_renderobject value
   in
     view_map_selected_objects f true true view
 
@@ -1196,6 +1208,11 @@ let changeblur view value =
 let changetrans view value =
   assert (value >= 0 && value <= 255);
   view_map_selected_objects ~filtersfancy:true (trans_renderobject value) true true view
+
+(* The scenes are built in window units. This transformation takes them to
+device pixels. *)
+let to_device =
+  Pdftransform.Scale ((0., 0.), float !Wxgui.scale, float !Wxgui.scale)
 
 let openfile name =
   let graphic, pdf, resources = pdf_graphic_from_file name in
@@ -1212,7 +1229,9 @@ let openfile name =
         let scale = Pdftransform.Scale ((0., page_h /. 2.), 1., ~-.1.)
         and translate = Pdftransform.Translate (100., 100.) in
           let transform = [translate; scale] in
-            Render.transform_renderobject_many transform
+            (fun o ->
+               Render.transform_renderobject_many [to_device]
+                 (Render.transform_renderobject_many transform o))
       in
         let objs' = rev_map tr objs in
           let view =
@@ -1221,22 +1240,24 @@ let openfile name =
              window = Wxgui.nullwindow;
              background = [background];
              selections = null_selection;
-             master_update = master_update;
+             master_update = Sprite.box 0 0 (Wxgui.px 400) (Wxgui.px 400);
              rubberband = None;
              tool = Wxgui.Select}
           in
             views =| view;
-            view.window <- Wxgui.make_window name 600 400 200 200 1280 1024 true
+            view.window <-
+              Wxgui.make_window
+                name 600 400 200 200 (Wxgui.canvas_width ()) (Wxgui.canvas_height ()) true
 
 (* Make a standard window for the demo, not starting with a file *)
 let opendemo (sx, sy, dx, dy, canvas_w, canvas_h) renderobjects name =
   let view =
-    {scene = renderobjects;
+    {scene = map (Render.transform_renderobject_many [to_device]) renderobjects;
      pages = page 50. 50. (float canvas_w) (float canvas_h);
      window = Wxgui.nullwindow;
      background = [background];
      selections = null_selection;
-     master_update = Sprite.box 0 0 (canvas_w + 150) (canvas_h + 150);
+     master_update = Sprite.box 0 0 (Wxgui.px (canvas_w + 150)) (Wxgui.px (canvas_h + 150));
      rubberband = None;
      tool = Wxgui.Select}
   in
@@ -1250,6 +1271,8 @@ exception AppExit
 
 (* Code to be executed after initialisation of the WxWidgets part. *)
 let _ =
+  debug_view.master_update <- Sprite.box 0 0 (Wxgui.px 400) (Wxgui.px 400);
+  frag_debug_view.master_update <- Sprite.box 0 0 (Wxgui.px 400) (Wxgui.px 400);
   if debug then
     begin
       debug_view.window <-
@@ -1363,8 +1386,8 @@ let opendemos () =
      (move Centre (150., 550.) wireframe));
      move Centre (150., 550.) wireframe;
      (border_of_obj 1. (Colour.dissolve Colour.black ~delta:128)
-     (move Centre (300., 550.) blurfilter));
-     move Centre (300., 550.) blurfilter;
+     (move Centre (300., 550.) (blurfilter ())));
+     move Centre (300., 550.) (blurfilter ());
      (border_of_obj 1. (Colour.dissolve Colour.black ~delta:128)
      (move Centre (450., 550.) monofilter));
      move Centre (450., 550.) monofilter;
@@ -1412,8 +1435,8 @@ let opendemos () =
      (move Centre (150., 200.) wireframe));
      move Centre (150., 200.) wireframe;
      (border_of_obj 1. (Colour.dissolve Colour.black ~delta:128)
-     (move Centre (350., 200.) blurfilter));
-     move Centre (350., 200.) blurfilter;
+     (move Centre (350., 200.) (blurfilter ())));
+     move Centre (350., 200.) (blurfilter ());
      (border_of_obj 1. (Colour.dissolve Colour.black ~delta:128)
      (move Centre (250., 200.) rgbfilter));
      move Centre (250., 200.) rgbfilter;

@@ -5,6 +5,19 @@ open Pdfio
 
 type platform = Windows | Mac | Gtk | Unknown
 
+(* The display scale factor: 2 on a retina display. The engine works entirely in
+device pixels, and the Python side converts to and from window coordinates. *)
+let scale = ref 1
+
+let px n = n * !scale
+
+let pxf x = x *. float !scale
+
+(* The size of a window's canvas, in device pixels. *)
+let canvas_width () = 1280 * !scale
+
+let canvas_height () = 1024 * !scale
+
 type internal_event = Camlpy.marshallable
 
 type window = int
@@ -91,8 +104,8 @@ let bool_of_int = function
   | 0 -> false
   | _ -> true
 
-(* Returns send, poll, close *)
-let startup sdata =
+(* Start the python process and connect to it. *)
+let connect () =
   (*i Printf.printf "ML: Wxgui.startup: There are %i things in Sys.argv\n" (Array.length Sys.argv);
   flush stdout; i*)
   (*i begin match Sys.argv with
@@ -102,11 +115,13 @@ let startup sdata =
         flprint "ML: Done Pytalk.pystarts_establish_connection\n";
         pt_send := send; pt_poll := poll; pt_close := close
   | _ -> i*)
-      let send, poll, close = Pytalk.establish_connection "python" "main.py" in
-        pt_send := send; pt_poll := poll; pt_close := close;
+      let send, poll, close = Pytalk.establish_connection "python3" "main.py" in
+        pt_send := send; pt_poll := poll; pt_close := close
   (*i end; i*)
-    (* Send startup code with data. Main python program with then
-    do startup work and begin wx main loop *)
+
+(* Send startup code with data. Main python program with then do startup work
+and begin wx main loop *)
+let send_startup sdata =
     send
       (Tuple
         [String "Startup";
@@ -237,6 +252,11 @@ let get_screen_size () =
   | [Int w; Int h] -> w, h
   | _ -> assert false
 
+let get_scale_factor () =
+  match synch_call "ScaleFactor" with
+  | [Int s] -> s
+  | _ -> assert false
+
 let get_platform () =
   match synch_call "Platform" with
   | [String platform] ->
@@ -259,7 +279,7 @@ let mkcanvas w h =
 let canvases = Hashtbl.create 20
 
 let new_blank_canvas window =
-  Hashtbl.add canvases window (mkcanvas 1280 1024)
+  Hashtbl.add canvases window (mkcanvas (canvas_width ()) (canvas_height ()))
 
 let canvas_exists w =
   try ignore (Hashtbl.find canvases w); true with
@@ -330,14 +350,15 @@ let set_transslider window value =
 let set_cachetext text =
   send (Tuple [String "SetCacheText"; String text])
 
-(* Get part of a canvas as a string. Assume 1280 wide for now. *)
+(* Get part of a canvas as a string. *)
 let string_of_canvas_portion canvas xmin xmax ymin ymax =
   assert (xmax > xmin && ymax > ymin);
-  assert (xmin >= 0 && ymin >= 0 && xmax < 1280 && ymax < 1024);
+  let cw = canvas_width () in
+  assert (xmin >= 0 && ymin >= 0 && xmax < cw && ymax < canvas_height ());
   let size = (xmax - xmin + 1) * (ymax - ymin + 1) * 3 in
     let s = Bytes.create size in
       let spos = ref 0
-      and apos = ref (3 * 1280 * ymin + (xmin * 3)) in
+      and apos = ref (3 * cw * ymin + (xmin * 3)) in
         for row = ymin to ymax do
           for column = xmin to xmax do
             Bytes.set s !spos (char_of_int (bget canvas (!apos + (column - xmin) * 3)));
@@ -345,7 +366,7 @@ let string_of_canvas_portion canvas xmin xmax ymin ymax =
             Bytes.set s (!spos + 2) (char_of_int (bget canvas (!apos + (column - xmin) * 3 + 2)));
             spos += 3;
           done;
-          apos += (1280 * 3)
+          apos += (cw * 3)
         done;
         s
 
@@ -419,7 +440,7 @@ let plot_sprite w dx' dy' = function
       (*i Printf.printf "plot sprite, window %i\n" w; i*)
       if canvas_exists w then
         begin
-          dx := dx'; dy := dy'; iter (plot_vspan (canvas_of_window w, 1280)) vspans
+          dx := dx'; dy := dy'; iter (plot_vspan (canvas_of_window w, canvas_width ())) vspans
         end
   | _ -> ()
 

@@ -8,10 +8,18 @@ import mltalk
 import wx
 import threading
 
+#Strings from OCaml arrive as bytes. Decode those which are text.
+def txt(b):
+  return b.decode('utf-8', 'replace') if isinstance(b, bytes) else b
+
 #Make the application
 app = wx.App(False)
 
 frame = wx.Frame(None, wx.ID_ANY, "moo")
+
+#The display scale factor: 2 on a retina display. OCaml works in device pixels,
+#so we convert window coordinates to and from those at the boundary.
+SCALE = max(1, int(round(frame.GetContentScaleFactor())))
 
 #Build the application icon
 icon = wx.Icon("winicon.ico", wx.BITMAP_TYPE_ICO)
@@ -39,19 +47,19 @@ id = 0
 #They are sent with wx.CallAfter so they happen in the GUI thread.
 def getscreensize():
   w, h = wx.GetDisplaySize()
-  send (["Internal", "ScreenSize", w, h])
+  send (["Internal", "ScreenSize", w * SCALE, h * SCALE])
 
 def windowwidth(win):
-  w, h = scrolls[win].GetClientSizeTuple()
-  send (["Internal", "WindowWidth", w])
+  w, h = scrolls[win].GetClientSize()
+  send (["Internal", "WindowWidth", w * SCALE])
 
 def windowheight(win):
-  w, h = scrolls[win].GetClientSizeTuple()
-  send (["Internal", "WindowHeight", h])
+  w, h = scrolls[win].GetClientSize()
+  send (["Internal", "WindowHeight", h * SCALE])
 
 def windowscroll(win):
   x, y = scrolls[win].CalcUnscrolledPosition (0, 0)
-  send (["Internal", "WindowScroll", x, y])
+  send (["Internal", "WindowScroll", x * SCALE, y * SCALE])
 
 #Return the platform we're running on.
 def getplatform():
@@ -72,19 +80,21 @@ def releasemouse(win):
 # Return the window ID
 def makewindow(name, sx, sy, dx, dy, ex, ey, hastoolbar):
   global id
-  w = MainWindow(None, wx.ID_ANY, name, sx, sy, dx, dy, ex, ey, hastoolbar)
+  w = MainWindow(None, wx.ID_ANY, txt(name), sx, sy, dx, dy, ex, ey, hastoolbar)
   frames[id] = w
   reverse_frames[w] = id
   scrolls[id] = w.scroll
-  bitmap = wx.EmptyBitmap(1280, 1024)
+  #The backing bitmap is in device pixels
+  bw, bh = 1280 * SCALE, 1024 * SCALE
+  bitmap = wx.Bitmap(bw, bh)
   #Initiate to a nice grey colour
-  dc = wx.MemoryDC(bitmap=bitmap)
-  dc.SetBrush(wx.Brush((211,211,211), wx.SOLID))
-  dc.DrawRectangle(-1, -1, 1280, 1024)
+  dc = wx.MemoryDC(bitmap)
+  dc.SetBrush(wx.Brush(wx.Colour(211,211,211), wx.BRUSHSTYLE_SOLID))
+  dc.DrawRectangle(-1, -1, bw + 2, bh + 2)
   dc.SelectObject(wx.NullBitmap)
   del dc
-  #build buffer
-  buffers[id] = wx.ImageFromBitmap(bitmap)
+  #The buffer is a backing bitmap, drawn to the window in OnPaint
+  buffers[id] = bitmap
   w.Show(True)
   send(["Internal", "MakeWindow", id])
   id = id + 1
@@ -99,13 +109,20 @@ def closewindow(w):
     pass
 
 # Copy data from the an ocaml string to the window
-def refreshwindow(win, x, y, w, h, str):
+def refreshwindow(win, x, y, w, h, data):
   try:
-    i = wx.ImageFromData(w, h, str)
-    buffers[win].Paste(i, x, y)
-    dc = wx.ClientDC(scrolls[win])
-    x, y = scrolls[win].CalcScrolledPosition (x, y)
-    dc.DrawBitmap(wx.Image.ConvertToBitmap(i), x, y)
+    #Draw the new data into the backing bitmap
+    dc = wx.MemoryDC(buffers[win])
+    dc.DrawBitmap(wx.Image(w, h, data).ConvertToBitmap(), x, y)
+    dc.SelectObject(wx.NullBitmap)
+    del dc
+    #Ask for the window to be repainted from the backing bitmap. We can't draw
+    #with a ClientDC, since that doesn't work on modern macOS.
+    #The rectangle is in device pixels: refresh the window units covering it.
+    lx, ly = x // SCALE, y // SCALE
+    lw, lh = -(-(x + w) // SCALE) - lx, -(-(y + h) // SCALE) - ly
+    sx, sy = scrolls[win].CalcScrolledPosition(lx, ly)
+    scrolls[win].RefreshRect(wx.Rect(sx, sy, lw, lh), False)
     send(["Internal", "RefreshWindow"])
   except KeyError:
     send(["Internal", "RefreshWindow"])
@@ -119,36 +136,43 @@ zoom_icon = wx.Bitmap(1, 1)
 totop_icon = wx.Bitmap(1, 1)
 tobottom_icon = wx.Bitmap(1, 1)
 
-#Make an image from the raw data, and paste to a bitmap.
-def bitmap_of_icon(icon, alpha, w, h):
-  image = wx.EmptyImage(w, h)
+#Make an image from the raw data, and paste to a bitmap. The icons are 32x32
+#window units, rendered at the display scale.
+def bitmap_of_icon(icon, alpha):
+  n = 32 * SCALE
+  image = wx.Image(n, n)
   image.SetData(icon)
   image.InitAlpha()
-  image.SetAlphaData(alpha)
-  return(wx.Image.ConvertToBitmap(image)) 
+  image.SetAlpha(alpha)
+  bitmap = image.ConvertToBitmap()
+  bitmap.SetScaleFactor(SCALE)
+  return bitmap
 
 def seticons(select, sa, zoom, za, totop, ta, tobottom, ba):
   global select_icon, zoom_icon, totop_icon, tobottom_icon
-  select_icon = bitmap_of_icon(select, sa, 32, 32)
-  zoom_icon = bitmap_of_icon(zoom, za, 32, 32)
-  totop_icon = bitmap_of_icon(totop, ta, 32, 32)
-  tobottom_icon = bitmap_of_icon(tobottom, ba, 32, 32)
+  select_icon = bitmap_of_icon(select, sa)
+  zoom_icon = bitmap_of_icon(zoom, za)
+  totop_icon = bitmap_of_icon(totop, ta)
+  tobottom_icon = bitmap_of_icon(tobottom, ba)
 
 class CacheWindow(wx.Frame):
   def __init__(self, parent, id, title):
     wx.Frame.__init__(self, parent, id, title, size=(200, 400))
     self.textctrl = wx.TextCtrl(self, 1, style=wx.TE_MULTILINE | wx.TE_READONLY)
-    self.textctrl.SetFont(wx.Font(12, wx.FONTFAMILY_MODERN, wx.NORMAL, wx.NORMAL))
+    self.textctrl.SetFont(wx.Font(12, wx.FONTFAMILY_MODERN, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL))
 
 class MainWindow(wx.Frame):
   def __init__(self, parent, id, title, sx, sy, dx, dy, ex, ey, hastoolbar):
     wx.Frame.__init__(self, parent, id, title, size=(sx, sy), pos=(dx, dy))
     self.scroll = wx.ScrolledWindow(self, -1, style=wx.NO_FULL_REPAINT_ON_RESIZE)
-    self.scroll.SetScrollbars(20, 20, ex/20, ey/20)
-    self.scroll.SetBackgroundStyle(wx.BG_STYLE_CUSTOM); 
+    #The extent is given in device pixels
+    self.scroll.SetScrollbars(20, 20, ex // SCALE // 20, ey // SCALE // 20)
+    self.scroll.SetBackgroundStyle(wx.BG_STYLE_PAINT)
     self.CreateStatusBar()
     #Menus
     self.cx, self.cy = 0, 0
+    #Visible area (unscrolled coordinates) at the last paint
+    self.visible = wx.Rect(0, 0, 0, 0)
     menubar = wx.MenuBar()
     filemenu = wx.Menu()
     helpmenu = wx.Menu()
@@ -165,10 +189,10 @@ class MainWindow(wx.Frame):
     if hastoolbar:
       toolBar = self.CreateToolBar(wx.TB_HORIZONTAL, -1, "toolBar")
       toolBar.SetToolBitmapSize((32, 32))
-      toolBar.AddSimpleTool(1, select_icon, "Select")
-      #toolBar.AddSimpleTool(2, zoom_icon, "Zoom")
-      toolBar.AddSimpleTool(3, totop_icon, "Put to top")
-      toolBar.AddSimpleTool(4, tobottom_icon, "Put to bottom")
+      toolBar.AddTool(1, "Select", select_icon, "Select")
+      #toolBar.AddTool(2, "Zoom", zoom_icon, "Zoom")
+      toolBar.AddTool(3, "Put to top", totop_icon, "Put to top")
+      toolBar.AddTool(4, "Put to bottom", tobottom_icon, "Put to bottom")
       toolBar.AddSeparator()
       text = wx.StaticText(toolBar, -1, "Blur ")
       toolBar.AddControl(text)
@@ -213,20 +237,35 @@ class MainWindow(wx.Frame):
     self.Destroy()
     e.Skip()
   def OnEraseBackground(self, e):
-    dc = wx.ClientDC(self.scroll)
-    x, y = self.scroll.CalcScrolledPosition (0, 0)
-    dc.DrawBitmap(wx.Image.ConvertToBitmap(buffers[reverse_frames[self]]), x, y)
+    #Everything is drawn in OnPaint
+    pass
   def OnPaint(self, e):
-    dc = wx.PaintDC(self.scroll) #We must create a PaintDC even if we don't use it.
-    i = wx.RegionIterator(self.scroll.GetUpdateRegion())
-    while i:
-      win = reverse_frames[self]
-      x, y = scrolls[win].CalcUnscrolledPosition((i.GetX (), i.GetY ()))
-      send(["PaintRect", win, x, y, i.GetWidth(), i.GetHeight()])
-      i.Next()
+    win = reverse_frames[self]
+    dc = wx.PaintDC(self.scroll)
+    x, y = self.scroll.CalcScrolledPosition(0, 0)
+    #Draw the device-pixel backing bitmap one-to-one onto the display
+    dc.SetUserScale(1.0 / SCALE, 1.0 / SCALE)
+    dc.DrawBitmap(buffers[win], x * SCALE, y * SCALE)
+    dc.SetUserScale(1.0, 1.0)
+    #The backing bitmap is up to date for everything which has been visible.
+    #Only ask OCaml to render what has newly come into view, by the window
+    #being shown, scrolled or resized. We must not send PaintRect otherwise:
+    #it renders the selection handles, and arriving in the middle of a drag
+    #leaves them behind as a trail.
+    cw, ch = self.scroll.GetClientSize()
+    visible = wx.Rect(-x, -y, cw, ch)
+    if visible != self.visible:
+      exposed = wx.Region(visible)
+      exposed.Subtract(self.visible)
+      self.visible = visible
+      i = wx.RegionIterator(exposed)
+      while i.HaveRects():
+        r = i.GetRect()
+        send(["PaintRect", win, r.x * SCALE, r.y * SCALE, r.width * SCALE, r.height * SCALE])
+        i.Next()
   def OnOpen(self, e):
     filters = "PDF files (*.pdf)|*.pdf|All files (*.*)|*.*"
-    dialog = wx.FileDialog(None, style = wx.OPEN | wx.MULTIPLE, wildcard = filters)
+    dialog = wx.FileDialog(None, style = wx.FD_OPEN | wx.FD_MULTIPLE, wildcard = filters)
     if dialog.ShowModal() == wx.ID_OK:
       files = dialog.GetPaths()
       for file in files:
@@ -257,35 +296,25 @@ class MainWindow(wx.Frame):
     send(["Command", e.CmdDown()])
     send(["Option", e.AltDown()])
     send(["KeyUp", reverse_frames[self], e.GetKeyCode()])
+  #Record the mouse position from an event, in device pixels
+  def setmouse(self, e):
+    pt = self.scroll.CalcUnscrolledPosition(e.GetPosition())
+    self.cx = pt.x * SCALE
+    self.cy = pt.y * SCALE
   def OnLeftDown(self, e):
-    pt = e.GetPosition();
-    pt = self.scroll.CalcUnscrolledPosition(pt)
-    self.cx = pt.x
-    self.cy = pt.y
+    self.setmouse(e)
     send(["LeftDown", reverse_frames[self], self.cx, self.cy])
   def OnLeftUp(self, e):
-    pt = e.GetPosition();
-    pt = self.scroll.CalcUnscrolledPosition(pt)
-    self.cx = pt.x
-    self.cy = pt.y
+    self.setmouse(e)
     send(["LeftUp", reverse_frames[self], self.cx, self.cy])
   def OnRightDown(self, e):
-    pt = e.GetPosition();
-    pt = self.scroll.CalcUnscrolledPosition(pt)
-    self.cx = pt.x
-    self.cy = pt.y
+    self.setmouse(e)
     send(["RightDown", reverse_frames[self], self.cx, self.cy])
   def OnRightUp(self, e):
-    pt = e.GetPosition();
-    pt = self.scroll.CalcUnscrolledPosition(pt)
-    self.cx = pt.x
-    self.cy = pt.y
+    self.setmouse(e)
     send(["RightUp", reverse_frames[self], self.cx, self.cy])
   def OnLeftDragging(self, e):
-    pt = e.GetPosition();
-    pt = self.scroll.CalcUnscrolledPosition(pt)
-    self.cx = pt.x
-    self.cy = pt.y
+    self.setmouse(e)
     send(["LeftDragging", reverse_frames[self], self.cx, self.cy])
 
 #Establish the connection to OCaml
@@ -300,7 +329,7 @@ else:
 
 def setstatusbar(win, text):
   try:
-    wx.CallAfter(frames[win].SetStatusText, text)
+    wx.CallAfter(frames[win].SetStatusText, txt(text))
   except KeyError:
     pass
 
@@ -324,7 +353,10 @@ def getmousenow(win):
 
 # Dispatcher for responses coming from OCaml
 def dispatch(obj):
-  if obj[0] == "SetStatusBar":
+  obj[0] = txt(obj[0])
+  if obj[0] == "ScaleFactor":
+    send(["Internal", "ScaleFactor", SCALE])
+  elif obj[0] == "SetStatusBar":
     setstatusbar(obj[1], obj[2])
   elif obj[0] == "OpenCacheWindow":
     wx.CallAfter(opencachewindow)
@@ -358,12 +390,12 @@ def dispatch(obj):
     wx.CallAfter(closewindow, obj[1])
   elif obj[0] == "AppClose":
     #tbicon.Destroy()
-    frame.Close(True)
+    wx.CallAfter(frame.Close, True)
     #self.Destroy()
   elif obj[0] == "Startup":
     print("PY: Application startup data received")
     sys.stdout.flush()
-    seticons(obj[1], obj[2], obj[3], obj[4], obj[5], obj[6], obj[7], obj[8])
+    wx.CallAfter(seticons, obj[1], obj[2], obj[3], obj[4], obj[5], obj[6], obj[7], obj[8])
   else:
     print("PY: Unknown message from caml...")
     print(obj[0])
@@ -373,15 +405,16 @@ def poll_repeatedly():
   try:
     while 1:
       dispatch(poll())
-  except:
-    print("PY: Killed comms thread")
+  except Exception as e:
+    print("PY: Killed comms thread:", repr(e))
 
-sockthread = threading.Thread(target=poll_repeatedly).start()
+sockthread = threading.Thread(target=poll_repeatedly, daemon=True)
+sockthread.start()
 
 def setcachetext(text):
   global cachewindow
   cachewindow.textctrl.Clear()
-  cachewindow.textctrl.AppendText(text)
+  cachewindow.textctrl.AppendText(txt(text))
   cachewindow.textctrl.SetInsertionPoint(0)
 
 def opencachewindow():

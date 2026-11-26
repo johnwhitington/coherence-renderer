@@ -676,7 +676,7 @@ let arrow_at (x, y) angle =
   let transform =
     [Pdftransform.Translate (x, y);
      Pdftransform.Rotate ((0., 0.), rad_of_deg angle);
-     Pdftransform.Scale ((0., 0.), 3., 3.)]
+     Pdftransform.Scale ((0., 0.), Wxgui.pxf 3., Wxgui.pxf 3.)]
   in
     let geometry =
       Basic (selection_fill, Path (Pdfgraphics.EvenOdd, [(Pdfgraphics.Not_hole, Pdfgraphics.Closed, arrow)]))
@@ -705,7 +705,7 @@ let rotate_at (x, y) angle =
   let transform =
     [Pdftransform.Translate (x, y);
      Pdftransform.Rotate ((0., 0.), rad_of_deg angle);
-     Pdftransform.Scale ((0., 0.), 4., 4.)]
+     Pdftransform.Scale ((0., 0.), Wxgui.pxf 4., Wxgui.pxf 4.)]
   in
     let geometry =
       Basic (selection_fill, Path (Pdfgraphics.EvenOdd, [(Pdfgraphics.Not_hole, Pdfgraphics.Closed, rotate)]))
@@ -725,7 +725,7 @@ let mkobj fill geom =
 
 (* The same. centered at [(x, y)]. *)
 let rotation_centre_at (x, y) =
-  let transform = Pdftransform.Scale ((0., 0.), 4., 4.) in
+  let transform = Pdftransform.Scale ((0., 0.), Wxgui.pxf 4., Wxgui.pxf 4.) in
     let scaled =
       transform_renderobject(*i _freeze i*)
       transform
@@ -776,8 +776,8 @@ let drawable_of_selection (box, (renderobjects, handles)) =
                   (* 2. Plant idsets. *)
                   match box with
                   | Size ->
-                      let p x = x -. 8. and m x = x +. 8.
-                      and pp x = x -. 12. and mm x = x +. 12. in
+                      let p x = x -. Wxgui.pxf 8. and m x = x +. Wxgui.pxf 8.
+                      and pp x = x -. Wxgui.pxf 12. and mm x = x +. Wxgui.pxf 12. in
                         let topleft = arrow_at (p xmin, p ymin) 135.
                         and topmiddle = arrow_at ((xmax +. xmin) /. 2., pp ymin) 180.
                         and topright = arrow_at (m xmax, p ymin) 225.
@@ -794,7 +794,7 @@ let drawable_of_selection (box, (renderobjects, handles)) =
                             ([topleft; topmiddle; topright; rightmiddle; bottomright;
                               bottommiddle; bottomleft; leftmiddle] @ rectangle)
                   | Rotate (x, y) ->
-                      let pp x = x -. 12. and mm x = x +. 12. in
+                      let pp x = x -. Wxgui.pxf 12. and mm x = x +. Wxgui.pxf 12. in
                         let topleft = rotate_at (pp xmin, pp ymin) 90.
                         and topmiddle = arrow_at ((xmax +. xmin) /. 2., pp ymin) 90.
                         and topright = rotate_at (mm xmax, pp ymin) 180.

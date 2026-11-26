@@ -1088,7 +1088,7 @@ and process_op pdf page (partial, graphic) op =
       and currentclip = (!state).clip in
         partial, Shading (currentclip, shading, (!state).transform)::graphic
   | Pdfops.Op_i flatness ->
-      if flatness >= 0 && flatness <= 100 then (!state).flatness <- flatness;
+      if flatness >= 0. && flatness <= 100. then (!state).flatness <- int_of_float flatness;
       ret
   | Pdfops.Op_d (spec, phase) ->
       (!state).dash <- spec, phase;

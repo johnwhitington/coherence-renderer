@@ -72,11 +72,11 @@ let affinefilter =
       ([Pdftransform.Scale ((200., 250.), 1., ~-.0.5); Pdftransform.ShearX ((200., 250.), ~-.0.3)])
       (Basic (Fill.gradient (200., 250.) (200., 270.) true true Colour.white (Colour.dissolve ~delta:0 Colour.white), rectangle 200.  200. 600. 100.)))
 
-let blurfilter =
+let blurfilter () =
   object_of_geometry
     (Filters.blur
        (Basic (Fill.plain Colour.white, (Path (Shapes.circle 100. 150. 40.))))
-       (Convolve.mkgaussian 5))
+       (Convolve.mkgaussian (Wxgui.px 5)))
 
 let rgbfilter =
   object_of_geometry

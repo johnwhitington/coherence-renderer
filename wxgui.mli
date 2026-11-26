@@ -3,6 +3,24 @@
 (** The platforms *)
 type platform = Windows | Mac | Gtk | Unknown
 
+(** The display scale factor (2 on a retina display). All coordinates exchanged
+with this module are in device pixels. *)
+val scale : int ref
+
+(** Convert a length in window units to device pixels. *)
+val px : int -> int
+
+(** Ditto, for floats. *)
+val pxf : float -> float
+
+(** Canvas dimensions, in device pixels. *)
+val canvas_width : unit -> int
+
+val canvas_height : unit -> int
+
+(** Ask the interface for the display scale factor. *)
+val get_scale_factor : unit -> int
+
 (** Events *)
 type internal_event
 
@@ -50,8 +68,11 @@ type startup_data =
    totop_icon : icon;
    tobottom_icon : icon}
 
-(** Given an event handler, start polling. *)
-val startup : startup_data -> unit
+(** Start the interface process and connect to it. *)
+val connect : unit -> unit
+
+(** Send the startup data. Call after [connect]. *)
+val send_startup : startup_data -> unit
 
 (** Close the application from the ML side. *)
 val close_application : unit -> unit
