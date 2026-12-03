@@ -271,10 +271,13 @@ let get_platform () =
 let close_application () =
   send (Tuple [String "AppClose"])
 
-type canvas = Pdfio.bytes
+(* A canvas is packed RGB, three bytes per pixel. We use native [Bytes.t]
+rather than [Pdfio.bytes], so that rows can be copied out with [Bytes.blit] and
+pixel writes compile inline. *)
+type canvas = Bytes.t
 
 let mkcanvas w h =
-  Pdfio.mkbytes (w * h * 3)
+  Bytes.make (w * h * 3) '\000'
 
 let canvases = Hashtbl.create 20
 
@@ -356,19 +359,13 @@ let string_of_canvas_portion canvas xmin xmax ymin ymax =
   let cw = canvas_width () in
   assert (xmin >= 0 && ymin >= 0 && xmax < cw && ymax < canvas_height ());
   let size = (xmax - xmin + 1) * (ymax - ymin + 1) * 3 in
-    let s = Bytes.create size in
-      let spos = ref 0
-      and apos = ref (3 * cw * ymin + (xmin * 3)) in
-        for row = ymin to ymax do
-          for column = xmin to xmax do
-            Bytes.set s !spos (char_of_int (bget canvas (!apos + (column - xmin) * 3)));
-            Bytes.set s (!spos + 1) (char_of_int (bget canvas (!apos + (column - xmin) * 3 + 1)));
-            Bytes.set s (!spos + 2) (char_of_int (bget canvas (!apos + (column - xmin) * 3 + 2)));
-            spos += 3;
-          done;
-          apos += (cw * 3)
-        done;
-        s
+    let s = Bytes.create size
+    and rowbytes = (xmax - xmin + 1) * 3 in
+      for row = ymin to ymax do
+        Bytes.blit
+          canvas (3 * cw * row + xmin * 3) s ((row - ymin) * rowbytes) rowbytes
+      done;
+      s
 
 (* Refresh the window. We allow zero-width or zero-height rectangles here - they
 just do nothing. *)
@@ -382,7 +379,7 @@ let refresh_window window (xmin, ymin, xmax, ymax) =
           synch_call_args "RefreshWindow"
             [Int window;
              Int xmin; Int ymin; Int (xmax - xmin + 1); Int (ymax - ymin + 1);
-             String (Bytes.to_string data)]
+             String (Bytes.unsafe_to_string data)]
         with
         | [] -> ()
         | _ -> assert false
@@ -395,9 +392,9 @@ let dy = ref 0
 [w].*)
 let writepixel x y col (c, w) =
   let o = y * w * 3 + x * 3 in
-    bset c o (Colour.red_of_colour col);
-    bset c (o + 1) (Colour.green_of_colour col);
-    bset c (o + 2) (Colour.blue_of_colour col)
+    Bytes.set c o (Char.unsafe_chr (Colour.red_of_colour col));
+    Bytes.set c (o + 1) (Char.unsafe_chr (Colour.green_of_colour col));
+    Bytes.set c (o + 2) (Char.unsafe_chr (Colour.blue_of_colour col))
 
 (* Plot a \emph{Sprite.subspan} at [(x, y)]. *)
 let rec plot_subspan x y buf = function

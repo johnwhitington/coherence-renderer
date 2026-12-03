@@ -1896,73 +1896,74 @@ let spanlist_of_shape shape =
   | NullShape -> []
   | Shape (_, vspans) -> flatten (map spanlist_of_vspan vspans)
 
-(* Returns a list of [(x, y, depth) tuples], one for each 'individual vertical
-span' in the shape. *)
-let rec depthspanlist_spanlist_of_vspan (y, l, spanlines) =
-  match l, spanlines with
-  | 0, _ -> []
-  | _, [] ->
-    failwith "Sprite.depthspanlist_spanlist_of_vspan: inconsistency"
-  | _, (spanline::rest) ->
-    (y, spanline)::depthspanlist_spanlist_of_vspan (y + 1, l - 1, rest)
+(* Returns a list of [(x, y, depth)] tuples, one for each 'individual vertical
+span' in the shape: a maximal run of [depth] pixels in column [x] starting at
+row [y]. The list is in decreasing order of [x] and, within a column,
+increasing order of [y].
 
-let rec depthspanlist_take_vertspan firstx spanlines =
-  let depthspan_accumulate p spans =
-    match spans with
-    | [] -> [(p, 1)]
-    | (s, l)::rest -> if p = s - 1 then (s - 1, l + 1)::rest else (p, 1)::spans
-  in
-    match spanlines with
-    | [] -> [], []
-    | ((y, ((s, l)::otherspans)) as spanline)::rest ->
-        let restlines, restspansout = depthspanlist_take_vertspan firstx rest in
-          if s = firstx then
-            let spanlines' =
-              if l = 1 then
-                match otherspans with
-                | [] -> restlines
-                | _ -> (y, otherspans)::restlines
-              else
-                (y, ((s + 1, l - 1)::otherspans))::restlines
-            and spanout' = depthspan_accumulate y restspansout in
-              spanlines', spanout'
-          else
-            (spanline::restlines), restspansout
-    | _ -> failwith "Sprite.depthspanlist_take_vertspan: Malformed."
-
-let find_first_x lines =
-  let rec find_first_x_inner sofar lines =
-    match lines with
-    | [] -> sofar
-    | (_, [])::_ -> failwith "Sprite.find_first_x: malformed spanlines"
-    | (y, ((s, _)::_))::rest -> find_first_x_inner (min s sofar) rest
-  in
-    find_first_x_inner max_int lines
-
-(* lines are [(y, spanline)]. *)
-let rec depthspanlist_of_spanlines lines vertlines =
-  match lines with
-  | [] -> vertlines
-  | _ -> let firstx = find_first_x lines in
-           let lines', vertline = depthspanlist_take_vertspan firstx lines in
-             depthspanlist_of_spanlines lines' ((firstx, vertline)::vertlines)
-
-(* Convert [(x, vertspanlist) list] to [(x, y, d) list]. *)
-let rec vertspanlines_to_vertspans = function
-  | [] -> []
-  | (x, [])::rest -> vertspanlines_to_vertspans rest
-  | (x, ((s, d)::more))::rest ->
-    (x, s, d)::vertspanlines_to_vertspans ((x, more)::rest)
-
+We make a single pass down the rows, keeping for each column the start and
+last row of the run currently open in it. A pixel extends its column's run if
+that run reached the row above; otherwise the old run is closed and a new one
+begun. This is linear in the area of the shape, and allocates only for the
+output. *)
 let depthspanlist_of_shape shape =
   match shape with
   | NullShape -> []
   | Shape (_, vspans) ->
-     let spanlines =
-       flatten ((map depthspanlist_spanlist_of_vspan) vspans)
-     in
-       let spanlinesout = depthspanlist_of_spanlines spanlines [] in
-         vertspanlines_to_vertspans spanlinesout
+      let minx = ref max_int and maxx = ref min_int in
+        iter
+          (fun (_, _, spanlines) ->
+             iter
+               (iter
+                 (fun (s, l) ->
+                    if s < !minx then minx := s;
+                    if s + l - 1 > !maxx then maxx := s + l - 1))
+               spanlines)
+          vspans;
+        if !minx > !maxx then [] else
+          let minx = !minx in
+          let w = !maxx - minx + 1 in
+            let runstart = Array.make w min_int
+            and runlast = Array.make w min_int
+            and runs = Array.make w [] in
+              let close i =
+                if runstart.(i) <> min_int then
+                  runs.(i) <-
+                    (runstart.(i), runlast.(i) - runstart.(i) + 1)::runs.(i)
+              in
+                iter
+                  (fun (y, l, spanlines) ->
+                     let spanlines = ref spanlines in
+                       for y = y to y + l - 1 do
+                         begin match !spanlines with
+                         | [] ->
+                             failwith "Sprite.depthspanlist_of_shape: inconsistency"
+                         | spanline::rest ->
+                             iter
+                               (fun (s, l) ->
+                                  for i = s - minx to s - minx + l - 1 do
+                                    if runlast.(i) = y - 1 && runstart.(i) <> min_int
+                                      then runlast.(i) <- y
+                                      else begin
+                                        close i;
+                                        runstart.(i) <- y;
+                                        runlast.(i) <- y
+                                      end
+                                  done)
+                               spanline;
+                             spanlines := rest
+                         end
+                       done)
+                  vspans;
+                (* [runs.(i)] is in decreasing order of y. Prepending each
+                column in turn, smallest x first, gives the required order. *)
+                let out = ref [] in
+                  for i = 0 to w - 1 do
+                    close i;
+                    let x = i + minx in
+                      iter (fun (y, d) -> out := (x, y, d)::!out) runs.(i)
+                  done;
+                  !out
 
 (* \section{Point-in-shape calculation} *)
 
