@@ -41,7 +41,7 @@ let rec poll sock send close =
 let rec send_inner sock str startpos =
   if startpos < String.length str then
     let sent =
-      Unix.send sock (Bytes.of_string str) startpos (Bytes.length (Bytes.of_string str) - startpos) []
+      Unix.write_substring sock str startpos (String.length str - startpos)
     in
       send_inner sock str (startpos + sent)
  
