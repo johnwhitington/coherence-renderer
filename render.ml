@@ -7,8 +7,9 @@ let pdf_debug_active = ref false
 
 let pdf_filter_debug_active = ref false
 
-(* Import the basic sprite operations, avoiding the use of [open]. \verb+---+ binds
-tighter than \verb+|||+ binds tighter than \verb+&&&+. *)
+(* Import the basic sprite operations, avoiding the use of [open]. \verb+---+
+binds tighter than \verb+|||+ and \verb+&&&+, which have equal precedence and
+associate to the left, so use parentheses when mixing them. *)
 let ( --- ) = Sprite.( --- )
 let ( &&& ) = Sprite.( &&& )
 let ( ||| ) = Sprite.( ||| )
@@ -537,20 +538,24 @@ let rec shape_of_basicshape ?(getshp = true) ?(getminshp = true) obj =
           | Some (shp, minshp) -> shp, minshp
           | None ->
             let r = Convolve.radius_of_kernel k in
-              clear Cache.usecache; (* FIXME: Need to do this properly *)
-              let shp =
-                (Sprite.bloat r r
-                  (shapeonly_of_basicshape (Obj (idset, s, f_transform, compop))))
-              and minshp =
-                (* The minshape is null if the fill is fancy in convolved objects.
-                Otherwise it's the minshape eroded *)
-                match findfill s with
-                | Fill.Plain ->
-                    (Sprite.erode r r
-                      (minshapeonly_of_basicshape (Obj (idset, s, f_transform, compop))))
-                | Fill.Fancy -> Sprite.NullShape
+              (* The inner geometry shares our idset, so must not be cached
+              under it. Restore the previous cache setting afterwards. *)
+              let was_using_cache = !Cache.usecache in
+              clear Cache.usecache;
+              let shp, minshp =
+                Fun.protect
+                  ~finally:(fun () -> Cache.usecache := was_using_cache)
+                  (fun () ->
+                    Sprite.bloat r r
+                      (shapeonly_of_basicshape (Obj (idset, s, f_transform, compop))),
+                    (* The minshape is null if the fill is fancy in convolved
+                    objects. Otherwise it's the minshape eroded *)
+                    match findfill s with
+                    | Fill.Plain ->
+                        Sprite.erode r r
+                          (minshapeonly_of_basicshape (Obj (idset, s, f_transform, compop)))
+                    | Fill.Fancy -> Sprite.NullShape)
               in
-                set Cache.usecache;
                 (*i flprint "CACHE: Adding shape of convolved object\n"; i*)
                 Cache.addshape idset shp minshp;
                 shp, minshp
@@ -561,14 +566,12 @@ let rec shape_of_basicshape ?(getshp = true) ?(getminshp = true) obj =
           | HLine (y, xmin, xmax) ->
               let yi = toint y and xmini = toint xmin and xmaxi = toint xmax in
                 assert (xmaxi >= xmini);
-                if xmaxi = xmini then Sprite.NullShape else
                   Sprite.Shape
                     (Sprite.Box (xmini, yi, xmaxi, yi), 
                      [(yi, 1, [[(xmini, xmaxi - xmini + 1)]])])
           | VLine (x, ymin, ymax) ->
               let xi = toint x and ymini = toint ymin and ymaxi = toint ymax in
                 assert (ymaxi >= ymini);
-                if ymaxi = ymini then Sprite.NullShape else
                   let length = ymaxi - ymini + 1 in
                     Sprite.Shape
                       (Sprite.Box (xi, ymini, xi, ymaxi),
@@ -1109,8 +1112,11 @@ and spriteof_filter
                 let r =
                   blend' scenerendered scene'renderedfiltered alpha_in_update
                 and e =
-                  (* The extrafinish must be the whole of the filter's shape *)
-                  shapeonly_of_basicshape obj
+                  (* The extrafinish is the filter's shape, less any part of the
+                  region we were asked to render which the filter's reading
+                  function excluded from [shptorender'] --- nothing has been
+                  rendered there, so it must be left for the scene below. *)
+                  shapeonly_of_basicshape obj --- (shptorender --- shptorender')
                 in
                   (* Unset the flag only if we had to set it. *)
                   if !setanyfilter then underanyfilter := false;
@@ -1267,7 +1273,14 @@ and blend' sprsc sprsc' alpha =
 (* Render an object. *)
 and renderobj lmo lower obj objects_below whole_scene (u, a) master_update =
   match obj with Obj (id, _ as idset, geom, _, op) ->
-    let xmin, xmax, ymin, ymax = bounds_of_basicshape obj
+    let is_lmo = lmo = idset in
+    (* [bounds_of_basicshape] gives the bounds of the geometry. The rasterized
+    shape includes an antialiasing fringe beyond it, so widen the bounds before
+    using them for trivial rejection. *)
+    let xmin, xmax, ymin, ymax =
+      let fringe = 2 in
+        match bounds_of_basicshape obj with
+          x0, x1, y0, y1 -> x0 - fringe, x1 + fringe, y0 - fringe, y1 + fringe
     and xmin_u, xmax_u, ymin_u, ymax_u =
       match u with
       | Sprite.NullShape -> failwith "renderobj called for null dirty region"
@@ -1276,15 +1289,16 @@ and renderobj lmo lower obj objects_below whole_scene (u, a) master_update =
     in
       match box_overlap xmin ymin xmax ymax xmin_u ymin_u xmax_u ymax_u with
       | None ->
-          u, a, (lower || lmo = idset) (*r Trivial reject on bounds *)
+          u, a, (lower || is_lmo) (*r Trivial reject on bounds *)
       | _ ->
         let r = shapeonly_of_basicshape obj in
           let r' = r &&& u in
             match r' with
             | Sprite.NullShape ->
-                u, a, lower
+                u, a, (lower || is_lmo)
             | _ ->
               let s, ef, lower' = spriteof lmo lower obj r' objects_below whole_scene in
+                let lower' = lower' || is_lmo in
                 let a', f =
                   match geom with
                   | Filter _ ->

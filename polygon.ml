@@ -327,6 +327,10 @@ let crossing_of_line e n =
   {pos = n;
    dir = if e.y1 > e.y0 then A else C}
 
+(* Round a float down to an integer. Unlike [toint], which
+truncates towards zero, this is correct for negative coordinates. *)
+let floor_int x = int_of_float (floor x)
+
 (* Clip some edges to a maximum and minimum [y] coordinate, returning the
 clipped edges, and the [x] coordinates at which they cross the top and bottom *)
 let rec clip_yrange2_points top bot edges tops middles bots =
@@ -345,7 +349,7 @@ let rec clip_yrange2_points top bot edges tops middles bots =
           if ymin >= top then (*r Just bottom clipping *)
             let y = bot in
               let xy =
-                toint (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
+                floor_int (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
               in
                 let answer = {x0 = x0; y0 = ymin; x1 = xy; y1 = y} in
                   clip_yrange2_points
@@ -355,7 +359,7 @@ let rec clip_yrange2_points top bot edges tops middles bots =
             if ymax <= bot then (*r Just top clipping *)
               let y = top - 1 in
                 let xy =
-                  toint (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
+                  floor_int (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
                 in
                   let answer = {x0 = xy; y0 = y + 1; x1 = x1; y1 = ymax} in
                     clip_yrange2_points
@@ -365,7 +369,7 @@ let rec clip_yrange2_points top bot edges tops middles bots =
               let topcrossing, edge' = (*r Clip both *)
                 let y = top - 1 in
                   let xy =
-                    toint (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
+                    floor_int (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
                   in
                     xy, {x0 = xy; y0 = y + 1; x1 = x1; y1 = ymax}
               in
@@ -373,7 +377,7 @@ let rec clip_yrange2_points top bot edges tops middles bots =
                   let y = bot in
                     let x0 = x0in edge' and ymin = yminin edge' in
                       let xy =
-                        toint
+                        floor_int
                           (float x0 +. g *. (float (y - ymin) +. 0.25) +. 0.5)
                       in
                         {x0 = x0; y0 = ymin; x1 = xy; y1 = y}, xy
@@ -733,7 +737,7 @@ let polygon_sprite_edgelist f shp edges w =
         for k = 0 to l - 1 do
           arr.(k) <-
             let coverage = pixel_coverage !scaled_shape (x + k) y
-            and colour = f.Fill.fillsingle x y in
+            and colour = f.Fill.fillsingle (x + k) y in
               let opacity = opacity_of_tableval coverage in
                 Colour.dissolve ~delta:(opacity) colour
         done;

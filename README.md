@@ -20,5 +20,4 @@ The set representation is extended to solve the problem of correlated mattes,
 leading to an efficient solution for high quality antialiasing. A prototype
 implementation has been prepared.
 
-Currently (2025) resurrected to build with modern OCaml and Python, fails on
-startup. To fix.
+Resurrected (2026) to build and run with modern OCaml and Python.

@@ -691,12 +691,9 @@ let rec portion_vspans spr shp outputvspans =
                   portion_vspans a bt outputvspans'
           else failwith "portion_vspans/AoverlapB: bad input "
       | BoverlapA (s, l) ->
-          if sb = sa && la < lb then
-            let aspanlines' = drop aspanlines l in
-              let spanlines' = map2 portion_spanline aspanlines' bspanlines in
-                let outputvspans' = vspan_accumulate_spanlines outputvspans s spanlines' in
-                  portion_vspans at b outputvspans'
-          else failwith "portion_vspans/BoverlapA: bad input "
+          (* The shape extends below this vspan of the sprite, so it is not a
+          subset of the sprite. *)
+          failwith "portion_vspans/BoverlapA: bad input "
       | ArightB _ ->
           failwith "portion_vspans/ArightB: bad input "
       | BrightA (s, l) ->
@@ -830,7 +827,7 @@ let span_accumulate spans ((s', l') as span) =
         else if s' = s + l
           then (s, l + l')::t
           else if s' >= s && s' < s + l
-            then let e' = s' + l' - 1 in (s, e' - s + 1)::t
+            then let e' = max (s' + l' - 1) (s + l - 1) in (s, e' - s + 1)::t
              else span::spans
 
 (* Do many at once. *)

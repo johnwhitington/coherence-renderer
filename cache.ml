@@ -272,7 +272,7 @@ let drophalf () =
 
 (* \intf Set the size of the cache, removing objects from it if necessary. *)
 let setsize n =
-  dropfromcache (properties.cachemaxsize - n);
+  if properties.cachesize > n then dropfromcache (properties.cachesize - n);
   properties.cachemaxsize <- n
 
 (* \intf Add a new shape and minshape to the cache under key [idset], replacing
@@ -281,8 +281,8 @@ let addshape idset shp minshp =
   if not !usecache then () else
   let size = Sprite.shapesize shp + Sprite.shapesize minshp in
     if size > properties.cachemaxsize / 2 then () else
-    if properties.cachesize + size > properties.cachemaxsize then drophalf ();
   begin
+    if properties.cachesize + size > properties.cachemaxsize then drophalf ();
     (*i flprint (Id.string_of_idset idset); i*)
     try
       match findobj idset with
@@ -293,7 +293,7 @@ let addshape idset shp minshp =
              | CacheObject (_, Some _, _, _) -> ()
              | CacheObject (cp, None, spr, metrics) ->
                  properties.cachesize <-
-                   properties.cachesize - metrics.spritesize + size;
+                   properties.cachesize - metrics.shapesize + size;
                  replaceobj idset
                    (idset, CacheObject (cp, Some (shp, minshp), spr,
                       {metrics with
@@ -305,7 +305,7 @@ let addshape idset shp minshp =
       | CacheObject (_, Some _, _, _) -> ()
       | CacheObject (cp, None, spr, metrics) ->
           properties.cachesize <-
-            properties.cachesize - metrics.spritesize + size;
+            properties.cachesize - metrics.shapesize + size;
           replaceobj idset
             (idset, CacheObject (cp, Some (shp, minshp), spr,
                {metrics with
@@ -329,8 +329,9 @@ let addsprite idset spr shp =
   if not !usecache then () else
   let size = Sprite.spritesize spr + Sprite.shapesize shp in
     if size > properties.cachemaxsize / 2 then () else
+  begin
     if properties.cachesize + size > properties.cachemaxsize then drophalf ();
-  begin try
+    try
     (*i flprint (Id.string_of_idset idset); i*)
     match findobj idset with
     | TranslatedObject (xo, yo, target_idset) ->
@@ -339,7 +340,7 @@ let addsprite idset spr shp =
                failwith "addsprite: malformed cache"
            | CacheObject (cp, shape, sprite, metrics) ->
                properties.cachesize <-
-                 properties.cachesize - metrics.shapesize - metrics.spritesize + size;
+                 properties.cachesize - metrics.spritesize + size;
                let shp' = Sprite.translate_shape ~-xo ~-yo shp
                and spr' = Sprite.translate_sprite ~-xo ~-yo spr in
                  replaceobj target_idset
@@ -351,7 +352,7 @@ let addsprite idset spr shp =
            Not_found -> failwith "addsprite: malformed cache")
     | CacheObject (cp, shape, sprite, metrics) ->
         properties.cachesize <-
-          properties.cachesize - metrics.shapesize - metrics.spritesize + size;
+          properties.cachesize - metrics.spritesize + size;
         replaceobj idset
           (idset, CacheObject (cp, shape, Some (spr, shp),
              {metrics with

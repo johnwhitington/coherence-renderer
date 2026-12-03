@@ -59,7 +59,7 @@ error whilst keeping numbers in a range which will avoid overflow in the
 convolution. 4 is arbitrary.*)
 let gaussian r x y =
   let sq x = x *. x in
-    let g x y = exp ~-.(sq x +. sq y) /. 2. in
+    let g x y = exp (~-.(sq x +. sq y) /. 2.) in
       let mul = float (4 * r * r) in
         toint (mul *.  g (float x /. float r) (float y /. float r) +. 0.5)
 
@@ -101,11 +101,11 @@ let convolve_point canvas canvas' (radius, total, values) y x =
         and ky = (y' - (y - radius)) + 1 in
           add4m
             totals
-            (Colour.rgba_of_colour canvas.(y' - 1).(x' - 1)) values.(kx - 1).(ky - 1)
+            (Colour.rgba_of_colour canvas.(y' - 1).(x' - 1)) values.(ky - 1).(kx - 1)
       done
     done;
     let col = div4 (!tr, !tg, !tb, !ta) total in
-      canvas'.(y - 1).(y - 1) <- Colour.colour_of_rgba_tuple col
+      canvas'.(y - 1).(x - 1) <- Colour.colour_of_rgba_tuple col
 
 (* Functions to perform convolution with x-y seperable kernels. First, we
 define code common to both horizontal and vertical code. \smallgap *)
@@ -115,7 +115,7 @@ accumulators *)
 let setcanvas canvas total x y tr tg tb ta =
   let tr = !tr / total and tg = !tg / total
   and tb = !tb / total and ta = !ta / total in
-    let tr = min ta tr and tg = min ta tg and tb = min tb tb in
+    let tr = min ta tr and tg = min ta tg and tb = min ta tb in
       canvas.(y - 1).(x - 1) <- Colour.colour_of_rgba tr tg tb ta
 
 (* Horizontal 1D convolution, starting at [(x, y)] of length [l]. *)

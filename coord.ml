@@ -41,7 +41,8 @@ let top_of_pix = left_of_pix
 and bottom_of_pix = right_of_pix
 
 (* \intf The pixel bin in which the subpixel bin [n] lies *)
-let pix_of_sub n = (n + ipspacing - 1) / ipspacing
+let pix_of_sub n =
+  if n > 0 then (n + ipspacing - 1) / ipspacing else ~-((~-n) / ipspacing)
 
 (* \intf The subpixel bin in which the float [f] lies *)
 let sub_of_float f = toint (ceil (f *. ipspacing_fl -. halfips_fl))

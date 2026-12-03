@@ -293,11 +293,14 @@ let minus geometry =
     {geometry = geometry;
      reading_scene =
        (fun shp idset obj scene ->
-          let intersection =
-            (shapeonly_of_basicshape obj) &&& (shapeonly_of_basicshape (hd scene))
-          in
-            let intersection' = intersection &&& shp in
-              intersection', intersection', tl scene);
+          match scene with
+          | [] -> Sprite.NullShape, Sprite.NullShape, []
+          | top::rest ->
+              let intersection =
+                (shapeonly_of_basicshape obj) &&& (shapeonly_of_basicshape top)
+              in
+                let intersection' = intersection &&& shp in
+                  intersection', intersection', rest);
        filter = nullfilterfunction;
        dirty = nulldirty;
        filterkind = FilterPlain}
