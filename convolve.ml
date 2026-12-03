@@ -69,43 +69,23 @@ let gaussian_1d r = fun x -> gaussian r x 0
 (* A gaussian kernel for radius r *)
 let mkgaussian r = mkxy r (gaussian_1d r)
 
-(* Utility functions for working with colour components. Add, subtract,
-add-with-multiply and divide four-tuples. *)
-let add4 (w, x, y, z) (w', x', y', z') =
-  w := !w + w';
-  x := !x + x';
-  y := !y + y';
-  z := !z + z'
-
-let sub4 (w, x, y, z) (w', x', y', z') =
-  w := !w - w';
-  x := !x - x';
-  y := !y - y';
-  z := !z - z'
-
-let add4m (w, x, y, z) (w', x', y', z') m =
-  w := !w + w' * m;
-  x := !x + x' * m;
-  y := !y + y' * m;
-  z := !z + z' * m
-
-let div4 (w, x, y, z) d =
-  w / d, x / d, y / d, z / d
-
 (* Convolve a point [(x, y)] from [canvas] to [canvas'] with a given kernel. *)
 let convolve_point canvas canvas' (radius, total, values) y x =
-  let (tr, tg, tb, ta) as totals = ref 0, ref 0, ref 0, ref 0 in
+  let tr = ref 0 and tg = ref 0 and tb = ref 0 and ta = ref 0 in
     for y' = y - radius to y + radius do
       for x' = x - radius to x + radius do
         let kx = (x' - (x - radius)) + 1
         and ky = (y' - (y - radius)) + 1 in
-          add4m
-            totals
-            (Colour.rgba_of_colour canvas.(y' - 1).(x' - 1)) values.(ky - 1).(kx - 1)
+          let colour = canvas.(y' - 1).(x' - 1)
+          and value = values.(ky - 1).(kx - 1) in
+            tr += Colour.red_of_colour colour * value;
+            tg += Colour.green_of_colour colour * value;
+            tb += Colour.blue_of_colour colour * value;
+            ta += Colour.alpha_of_colour colour * value
       done
     done;
-    let col = div4 (!tr, !tg, !tb, !ta) total in
-      canvas'.(y - 1).(x - 1) <- Colour.colour_of_rgba_tuple col
+    canvas'.(y - 1).(x - 1) <-
+      Colour.colour_of_rgba (!tr / total) (!tg / total) (!tb / total) (!ta / total)
 
 (* Functions to perform convolution with x-y seperable kernels. First, we
 define code common to both horizontal and vertical code. \smallgap *)
@@ -157,50 +137,53 @@ let xykernel_y canvas canvas' (radius, total, values) (x, y, d) =
       setcanvas canvas' total x y' tr tg tb ta
     done
 
+(* Add [sign] times the channels of [c] to the four accumulators. *)
+let accumulate tr tg tb ta sign c =
+  tr += sign * Colour.red_of_colour c;
+  tg += sign * Colour.green_of_colour c;
+  tb += sign * Colour.blue_of_colour c;
+  ta += sign * Colour.alpha_of_colour c
+
+(* The colour given by the four accumulators divided by [d]. *)
+let colour_of_totals tr tg tb ta d =
+  Colour.colour_of_rgba (!tr / d) (!tg / d) (!tb / d) (!ta / d)
+
 (* Use an incremental technique to do the x-convolution of a unit kernel. *)
 let unitkernel_x canvas canvas' radius (x, y, l) =
-  (* 1. Calculate the total for the kernel over the first pixel *)
-  let (tr, tg, tb, ta) as totals = ref 0, ref 0, ref 0, ref 0 in
+  let tr = ref 0 and tg = ref 0 and tb = ref 0 and ta = ref 0
+  and d = radius * 2 + 1 in
+    (* 1. Calculate the total for the kernel over the first pixel *)
     for x' = x - radius to x + radius do
-      add4 totals (Colour.rgba_of_colour canvas.(y - 1).(x' - 1))
+      accumulate tr tg tb ta 1 canvas.(y - 1).(x' - 1)
     done;
     (* 2. Write this pixel out *)
-    let col = div4 (!tr, !tg, !tb, !ta) (radius * 2 + 1) in
-      canvas'.(y - 1).(x - 1) <-
-        Colour.colour_of_rgba_tuple col;
+    canvas'.(y - 1).(x - 1) <- colour_of_totals tr tg tb ta d;
     (* 3. For each other pixel, remove the old left and add the new right *)
     for pixel = x + 1 to x + l - 1 do
       let leftpos = pixel - radius - 1
       and rightpos = pixel + radius in
-        let left = Colour.rgba_of_colour canvas.(y - 1).(leftpos - 1)
-        and right = Colour.rgba_of_colour canvas.(y - 1).(rightpos - 1) in
-          sub4 totals left; add4 totals right;
-          let col = div4 (!tr, !tg, !tb, !ta) (radius * 2 + 1) in
-            canvas'.(y - 1).(pixel - 1) <-
-              Colour.colour_of_rgba_tuple col
+        accumulate tr tg tb ta (-1) canvas.(y - 1).(leftpos - 1);
+        accumulate tr tg tb ta 1 canvas.(y - 1).(rightpos - 1);
+        canvas'.(y - 1).(pixel - 1) <- colour_of_totals tr tg tb ta d
     done
 
 (* Use an incremental technique to do the y-convolution of a unit kernel. *)
 let unitkernel_y canvas canvas' radius (x, y, d) =
-  (* 1. Calculate the total for the kernel over the first pixel *)
-  let (tr, tg, tb, ta) as totals = ref 0, ref 0, ref 0, ref 0 in
+  let tr = ref 0 and tg = ref 0 and tb = ref 0 and ta = ref 0
+  and k = radius * 2 + 1 in
+    (* 1. Calculate the total for the kernel over the first pixel *)
     for y' = y - radius to y + radius do
-      add4 totals (Colour.rgba_of_colour canvas.(y' - 1).(x - 1))
+      accumulate tr tg tb ta 1 canvas.(y' - 1).(x - 1)
     done;
     (* 2. Write this pixel out *)
-    let col = div4 (!tr, !tg, !tb, !ta) (radius * 2 + 1) in
-      canvas'.(y - 1).(x - 1) <-
-        Colour.colour_of_rgba_tuple col;
+    canvas'.(y - 1).(x - 1) <- colour_of_totals tr tg tb ta k;
     (* 3. For each other pixel, remove the old top and add the new bottom *)
     for pixel = y + 1 to y + d - 1 do
       let toppos = pixel - radius - 1
       and botpos = pixel + radius in
-        let top = Colour.rgba_of_colour canvas.(toppos - 1).(x - 1)
-        and bot = Colour.rgba_of_colour canvas.(botpos - 1).(x - 1) in
-          sub4 totals top; add4 totals bot;
-          let col = div4 (!tr, !tg, !tb, !ta) (radius * 2 + 1) in
-            canvas'.(pixel - 1).(x - 1) <-
-              Colour.colour_of_rgba_tuple col
+        accumulate tr tg tb ta (-1) canvas.(toppos - 1).(x - 1);
+        accumulate tr tg tb ta 1 canvas.(botpos - 1).(x - 1);
+        canvas'.(pixel - 1).(x - 1) <- colour_of_totals tr tg tb ta k
     done
 
 (* Convolve in [shape] from [canvas] to [canvas'] using [kernel]. *)

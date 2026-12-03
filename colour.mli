@@ -2,9 +2,10 @@
 
 (** {2 Types and conversions} *)
 
-(** A colour is stored bits 0..30 of a caml integer, regardless of the
-bit-depth of the machine. All channel values mentioned below are premultiplied
-(associated) alpha, unless otherwise noted. *)
+(** A colour is stored as four 8-bit channels (alpha, red, green, blue, most
+significant first) in bits 0..31 of a caml integer, so a 64-bit OCaml is
+required. All channel values mentioned below are premultiplied (associated)
+alpha, unless otherwise noted. *)
 type colour
 
 (** [colour_of_rgba r g b a] builds a colour from the values, which are on

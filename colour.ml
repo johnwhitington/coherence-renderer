@@ -6,9 +6,9 @@
 intimate knowledge of its ugly side.}{\textit{James Baldwin, 1924--1987}} *)
 
 (*This module defines colours (pixel values) and operations on them, taken from
-\cite{porterduff,smithcomposit}. We currently represent colours in the 31 bits
-available in an OCaml integer. On 64-bit systems, the size is 63 bits, and the
-remainder are unused. Values have premultiplied alpha. *)
+\cite{porterduff,smithcomposit}. A colour is held in an OCaml integer as four
+8-bit channels: alpha in bits 24..31, red in 16..23, green in 8..15 and blue in
+0..7. This needs a 64-bit OCaml. Values have premultiplied alpha. *)
 
 (* \intf Type for colours. *)
 type colour = int 
@@ -25,223 +25,21 @@ let nocover _ _ = raise Nocover
 
 (* \section{Forming and converting between representations.} *)
 
-(*
-Code based on that by Jean-Baptiste Rouquier, with permission.
-
-The volume of the continuous 4D pyramid $(x,y,z,t) | x,y,z \leq t, 0 \leq
-x,y,z,t \leq 1$ is $1/4$.  Unfortunately, we are in a discrete space, and the
-boundaries are part of the volume.  Faces, edges and vertices cause the total
-volume of the discrete pyramid $(r,g,b,a) | r,g,b\leq a, 0\leq r,g,b,a \leq
-255$ to be slightly more than $1/4 256^4$.
-
-Assume for now that we just need to encode $(r,g,b,a) | r,g,b < a, 0 \leq
-r,g,b,a \leq 255$, that is, $a$ is always the unique maximum of $r,g,b,a$.
-Swapping a with another coordinate is an injective function that maps our
-pyramid on another one.  Since there are $4$ possible positions for $a$, this
-allows us to encode $2$ bits.
-
-The idea is to remove the least significant bit (LSB) from $r,g,b,a$ and
-concatenate the 28 remaining bits.  We also concatenate two of the LSB. The two
-remaining LSB are encoded with the previous trick (position of $a$).  This uses
-30 bits.
-
-As seen before, if we ignore the boundaries of the pyramid, the volume is not
-more than $1/4$ the whole hypercube, that's why $30$ bits are enough.
-
-Now, remove the assumption. If a is not the only maximum after cutting the LSB,
-we use another scheme.  The previous scheme used only $30$ bits, the last one is
-used to flag that we use another scheme.  Since we have either $r=a$ or $g=a$ or
-$b=a$, we just need to remember one equality that holds, and encode three of the
-four channels.
-
-In this scheme, we concatenate
-\begin{enumerate}
-\item the flag [mask_equality] to say that we're using this scheme
-\item the four LSB
-\item three flags to say which equality holds (two flags would be enough)
-\item two padding bits
-\item three channels
-\end{enumerate}*)
-
-let mask_equality  = 0b1000000000000000000000000000000
-let mask_r_lsb = 0b0100000000000000000000000000000
-let mask_g_lsb = 0b0010000000000000000000000000000
-let mask_channel3 = 0b0001111111000000000000000000000
-let mask_channel2 = 0b0000000000111111100000000000000
-let mask_channel1 = 0b0000000000000000011111110000000
-let mask_channel0 = 0b0000000000000000000000001111111
-
-(* Used only in the equality scheme *)
-let mask_b_lsb = 0b0001000000000000000000000000000
-let mask_a_lsb = 0b0000100000000000000000000000000
-let mask_r_eq_a = 0b0000010000000000000000000000000
-let mask_g_eq_a = 0b0000001000000000000000000000000
-let mask_b_eq_a = 0b0000000100000000000000000000000
-
-(** Concatenate four 7-bits integers *)
-let concat r g b a =
-  (r lsl 21) lor (g lsl 14) lor (b lsl 7) lor a
-
-(** return the index of the maximum int among four. *)
-let index_max4 (a : int) b c d =
-  if a > b then
-    if c > d then
-      if a > c then 0 else 2
-    else
-      if a > d then 0 else 3
-  else
-    if c > d then
-      if b > c then 1 else 2
-    else
-      if b > d then 1 else 3
-
-(* Build a colour from components *)
+(* Build a colour from components, each on $0..255$. *)
 let colour_of_rgba r g b a =
-  let r = r lsr 1
-  and g = g lsr 1
-  and b = b lsr 1
-  and a = a lsr 1
-  and r_lsb = r land 1 <> 0
-  and g_lsb = g land 1 <> 0
-  and b_lsb = b land 1 <> 0
-  and a_lsb = a land 1 <> 0 in
-    if r <> a && g <> a && b <> a then
-      (if r_lsb then mask_r_lsb else 0) lor
-      (if g_lsb then mask_g_lsb else 0) lor
-      (if b_lsb then
-         if a_lsb
-           then concat r g b a
-           else concat r g a b
-       else
-         if a_lsb
-           then concat r a b g
-           else concat a g b r)
-    else
-      mask_equality lor
-      (if r_lsb then mask_r_lsb else 0) lor
-      (if g_lsb then mask_g_lsb else 0) lor
-      (if b_lsb then mask_b_lsb else 0) lor
-      (if a_lsb then mask_a_lsb else 0) lor
-      (if r = a then mask_r_eq_a else 0) lor
-      (if g = a then mask_g_eq_a else 0) lor
-      (if b = a then mask_b_eq_a else 0) lor
-      (if r = a
-         then concat 0 g b a
-         else if g = a
-           then concat 0 r b a
-           else (assert (b = a); concat 0 r g a))
-
-let unsplit i lsb =
-  i lsl 1 lor (if lsb then 1 else 0)
+  (a lsl 24) lor (r lsl 16) lor (g lsl 8) lor b
 
 (* Extract components from a colour *)
+let red_of_colour c = (c lsr 16) land 0xFF
+
+let green_of_colour c = (c lsr 8) land 0xFF
+
+let blue_of_colour c = c land 0xFF
+
+let alpha_of_colour c = (c lsr 24) land 0xFF
+
 let rgba_of_colour c =
-  let r = ref 0 in
-  let g = ref 0 in
-  let b = ref 0 in
-  let a = ref 0 in
-  let r_lsb = ref (mask_r_lsb land c <> 0) in
-  let g_lsb = ref (mask_g_lsb land c <> 0) in
-  let b_lsb = ref false in
-  let a_lsb = ref false in
-    if c land mask_equality = 0 then
-      let channel3 = (c land mask_channel3) lsr 21 in
-      let channel2 = (c land mask_channel2) lsr 14 in
-      let channel1 = (c land mask_channel1) lsr 7 in
-      let channel0 = (c land mask_channel0) in
-        (match index_max4 channel3 channel2 channel1 channel0 with
-         | 3 -> b_lsb := true; a_lsb := true; r := channel3; g := channel2; b := channel1; a := channel0
-         | 2 -> b_lsb := true; a_lsb := false; r := channel3; g := channel2; a := channel1; b := channel0
-         | 1 -> b_lsb := false; a_lsb := true; r := channel3; a := channel2; b := channel1; g := channel0
-         | n ->
-            assert (n = 0);
-            b_lsb := false; a_lsb := false; a := channel3; g := channel2; b := channel1; r := channel0)
-    else
-      (b_lsb := mask_b_lsb land c <> 0;
-       a_lsb := mask_a_lsb land c <> 0;
-       let channel2 = (c land mask_channel2) lsr 14 in
-       let channel1 = (c land mask_channel1) lsr 7 in
-       let channel0 = (c land mask_channel0) in
-         a := channel0;
-         if c land mask_r_eq_a <> 0  then (r := !a; g := channel2; b := channel1)
-         else if c land mask_g_eq_a <> 0  then (g := !a; r := channel2; b := channel1)
-         else (assert (c land mask_b_eq_a <> 0); (b := !a; r := channel2; g := channel1)));
-    unsplit !r !r_lsb,
-    unsplit !g !g_lsb,
-    unsplit !b !b_lsb,
-    unsplit !a !a_lsb
-
-let red_of_colour c =
-  let r_lsb = (mask_r_lsb land c <> 0)
-  and r =
-    if c land mask_equality = 0 then
-      let channel3 = (c land mask_channel3) lsr 21 in
-      let channel2 = (c land mask_channel2) lsr 14 in
-      let channel1 = (c land mask_channel1) lsr 7 in
-      let channel0 = (c land mask_channel0) in
-        (match index_max4 channel3 channel2 channel1 channel0 with
-         | 3 | 2 | 1-> channel3
-         | n -> assert (n = 0); channel0)
-    else
-      (let channel2 = (c land mask_channel2) lsr 14 in
-       let channel0 = (c land mask_channel0) in
-         if c land mask_r_eq_a <> 0 then channel0 else channel2)
-  in
-    unsplit r r_lsb
-
-let green_of_colour c =
-  let g_lsb = mask_g_lsb land c <> 0 in
-    let g =
-      if c land mask_equality = 0 then
-        let channel3 = (c land mask_channel3) lsr 21 in
-        let channel2 = (c land mask_channel2) lsr 14 in
-        let channel1 = (c land mask_channel1) lsr 7 in
-        let channel0 = (c land mask_channel0) in
-          (match index_max4 channel3 channel2 channel1 channel0 with
-           | 1 -> channel0
-           | _ -> channel2)
-      else
-        (let channel2 = (c land mask_channel2) lsr 14 in
-         let channel1 = (c land mask_channel1) lsr 7 in
-         let channel0 = (c land mask_channel0) in
-           if c land mask_r_eq_a <> 0 then channel2
-           else if c land mask_g_eq_a <> 0 then channel0
-           else (assert (c land mask_b_eq_a <> 0); channel1))
-    in
-      unsplit g g_lsb
-
-let blue_of_colour c =
-  if c land mask_equality = 0 then
-    let channel3 = (c land mask_channel3) lsr 21 in
-    let channel2 = (c land mask_channel2) lsr 14 in
-    let channel1 = (c land mask_channel1) lsr 7 in
-    let channel0 = (c land mask_channel0) in
-      (match index_max4 channel3 channel2 channel1 channel0 with
-       | 3 -> unsplit channel1 true
-       | 2 -> unsplit channel0 true
-       | 1 -> unsplit channel1 false
-       | n -> assert (n = 0); unsplit channel1 false)
-  else
-    (let b_lsb = mask_b_lsb land c <> 0 in
-     let channel1 = (c land mask_channel1) lsr 7 in
-     let channel0 = (c land mask_channel0) in
-       if c land mask_r_eq_a <> 0  then unsplit channel1 b_lsb
-       else if c land mask_g_eq_a <> 0  then unsplit channel1 b_lsb
-       else (assert (c land mask_b_eq_a <> 0); unsplit channel0 b_lsb))
-
-let alpha_of_colour c =
-  if c land mask_equality = 0 then
-    let channel3 = (c land mask_channel3) lsr 21 in
-    let channel2 = (c land mask_channel2) lsr 14 in
-    let channel1 = (c land mask_channel1) lsr 7 in
-    let channel0 = (c land mask_channel0) in
-      (match index_max4 channel3 channel2 channel1 channel0 with
-       | 3 -> unsplit channel0 true
-       | 2 -> unsplit channel1 false
-       | 1 -> unsplit channel2 true
-       | n -> assert (n = 0); unsplit channel3 false)
-  else
-    unsplit (c land mask_channel0) (mask_a_lsb land c <> 0)
+  red_of_colour c, green_of_colour c, blue_of_colour c, alpha_of_colour c
 
 (* \intf Floating point version. *)
 let colour_of_rgba_float r g b a =
